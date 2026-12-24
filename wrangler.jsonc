@@ -1,0 +1,7 @@
+{
+  "name": "mrokhelm-ranking",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "d1_databases": [{"binding": "DB", "database_name": "mrokhelm-ranking", "database_id": "adfd184c-1d09-46a6-b8e9-be1f8258a83e"}]
+}

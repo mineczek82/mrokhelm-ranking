@@ -1,0 +1,9 @@
+{
+  "name": "mrokhelm-ranking",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ranking graczy MROKHELM",
+  "scripts": {"deploy": "wrangler deploy"},
+  "devDependencies": {"wrangler": "^4.60.0"},
+  "cloudflare": {"bindings": {"DB": {"description": "Baza z wynikami graczy. Zostaw proponowaną nazwę."}}}
+}
