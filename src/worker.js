@@ -3,7 +3,12 @@
 //   GET  /r   najlepsi w każdej kategorii, liczba graczy i progi do policzenia własnego miejsca
 //   POST /p   cegły na wspólną budowę Przystani: {i, p, t, c: ile cegieł, n: imię, s: podpis}
 //   GET  /p   ile cegieł przynieśli wszyscy razem i kto najwięcej
-// Niczego poza tymi liczbami nie zapisuje: żadnych adresów IP, e-maili ani haseł. Nikt nie podmieni cudzego wyniku, bo nie ma jego klucza.
+//   POST /s   czy to konto zostaje po nowym starcie (sezon.js)
+//   GET  /w/… łączenie graczy (pokoj.js)
+// Poza tym niczego nie zapisuje: żadnych adresów IP, e-maili ani haseł. Nikt nie podmieni cudzego wyniku, bo nie ma jego klucza.
+import { POKOJ } from './pokoj.js';
+import { SEZON, przeglad, pytanie, opis } from './sezon.js';
+export { Pokoj } from './pokoj.js';
 const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', KL = ['berserker', 'paladyn', 'alchemik', 'cien', 'lowczyni', 'nekromanta', 'kaplanka'];
 const KOL = ['lvl', 'pie', 'bos', 'med', 'ser'], MAX = [999, 9999, 1e6, 999, 1e6], MIN = [1, 1, 0, 0, 0], DNI = 60, TOP = 50, CEG = {raz: 200, dzien: 400}; // cegły: ile naraz i ile na dobę od jednego gracza
 const BRZYDKIE = /k[u*]rw[a-zęąó]*|chuj[a-zęąó]*|\bhuj[a-zęąó]*|jeb[a-zęąó]*|pierdol[a-zęąó]*|pizd[a-zęąó]*|cip[ay]\b|fuck|shit|bitch|nigg|cunt|https?:|www\.|\.(pl|com|net|ru|gg)\b/gi;
@@ -12,7 +17,7 @@ const odp = (o, kod = 200) => new Response(JSON.stringify(o), {status: kod, head
 const unb = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), sek = () => Math.floor(Date.now() / 1000);
 const imie = s => String(s ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069<>]/g, '').slice(0, 16).replace(BRZYDKIE, '*').trim() || 'Gracz';
 const idOf = async p => { const h = new Uint8Array(await crypto.subtle.digest('SHA-256', p)); return [...h.slice(0, 10)].map(x => ABC[x % 32]).join(''); };
-let gotowe = false, pam = null, bud = null; const ruch = new Map(); // pamięć tej kopii programu: baza założona, ostatnia lista, ile próśb przyszło z jednego miejsca (nie zapisywane)
+let gotowe = false, pam = null, bud = null, poStarcie = false; const ruch = new Map(); // pamięć tej kopii programu: baza założona, ostatnia lista, ile próśb przyszło z jednego miejsca (nie zapisywane)
 async function baza(env) { if (gotowe) return; await env.DB.batch([env.DB.prepare('CREATE TABLE IF NOT EXISTS gracze (id TEXT PRIMARY KEY, n TEXT NOT NULL, k TEXT NOT NULL, lvl INTEGER, pie INTEGER, bos INTEGER, med INTEGER, ser INTEGER, t INTEGER NOT NULL, ts INTEGER NOT NULL) WITHOUT ROWID'), env.DB.prepare('CREATE TABLE IF NOT EXISTS lista (k INTEGER PRIMARY KEY, t INTEGER NOT NULL, v TEXT NOT NULL)'), env.DB.prepare('CREATE TABLE IF NOT EXISTS budowa (id TEXT PRIMARY KEY, n TEXT NOT NULL, c INTEGER NOT NULL, ts INTEGER NOT NULL, d INTEGER NOT NULL, dc INTEGER NOT NULL) WITHOUT ROWID')]); gotowe = true; }
 const zaDuzo = (ip, ile) => { const m = Math.floor(Date.now() / 60000); if (ruch.m !== m) { ruch.clear(); ruch.m = m; } const n = (ruch.get(ip) || 0) + 1; ruch.set(ip, n); return n > ile; };
 // lista liczona najwyżej raz na minutę (przy wielu tysiącach graczy rzadziej), żeby zmieścić się w darmowym limicie
@@ -29,7 +34,7 @@ async function wpis(req, env) {
   if (!m || typeof m.i !== 'string' || typeof m.p !== 'string' || m.p.length > 120 || typeof m.s !== 'string' || m.s.length > 120 || !Array.isArray(m.r) || m.r.length !== 7 || !Number.isSafeInteger(m.t)) return odp({err: 'zły zapis'}, 400);
   const L = m.r.slice(2); if (typeof m.r[0] !== 'string' || !KL.includes(m.r[1]) || L.some((v, i) => !Number.isSafeInteger(v) || v < MIN[i] || v > MAX[i])) return odp({err: 'złe liczby'}, 400);
   if (L[1] > 100 && L[0] < 5) return odp({err: 'niemożliwy wynik'}, 422); // tak głęboko nikt nie zejdzie na tak niskim poziomie
-  let ok = false; try { const p = unb(m.p); if (await idOf(p) !== m.i) return odp({err: 'zły klucz'}, 403); const k = await crypto.subtle.importKey('raw', p, {name: 'ECDSA', namedCurve: 'P-256'}, false, ['verify']); ok = await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-256'}, k, unb(m.s), new TextEncoder().encode(`mrokhelm-ranking|${m.i}|${m.t}|${JSON.stringify(m.r)}`)); } catch (e) {} if (!ok) return odp({err: 'zły podpis'}, 403);
+  let ok = false; try { const p = unb(m.p); if (await idOf(p) !== m.i) return odp({err: 'zły klucz'}, 403); const k = await crypto.subtle.importKey('raw', p, {name: 'ECDSA', namedCurve: 'P-256'}, false, ['verify']); ok = await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-256'}, k, unb(m.s), new TextEncoder().encode(`mrokhelm-ranking|${SEZON}|${m.i}|${m.t}|${JSON.stringify(m.r)}`)); } catch (e) {} if (!ok) return odp({err: 'zły podpis'}, 403);
   await baza(env); const now = sek(), o = await env.DB.prepare('SELECT t, ts FROM gracze WHERE id = ?').bind(m.i).first(); if (o && m.t <= o.ts) return odp({err: 'stary wpis', ts: o.ts}, 409); if (o && now - o.t < 20) return odp({err: 'za szybko'}, 429);
   await env.DB.prepare('INSERT INTO gracze (id, n, k, lvl, pie, bos, med, ser, t, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (id) DO UPDATE SET n = ?2, k = ?3, lvl = ?4, pie = ?5, bos = ?6, med = ?7, ser = ?8, t = ?9, ts = ?10').bind(m.i, imie(m.r[0]), m.r[1], ...L, now, m.t).run();
   return odp({ok: 1, ...await lista(env)});
@@ -40,7 +45,7 @@ async function budowa(env, swieza) { const now = sek(); if (bud && !swieza && no
 async function cegly(req, env) {
   const s = await req.text(); if (s.length > 1000) return odp({err: 'za długie'}, 413); let m; try { m = JSON.parse(s); } catch (e) { return odp({err: 'zły zapis'}, 400); }
   if (!m || typeof m.i !== 'string' || typeof m.p !== 'string' || m.p.length > 120 || typeof m.s !== 'string' || m.s.length > 120 || typeof m.n !== 'string' || m.n.length > 40 || !Number.isSafeInteger(m.t) || !Number.isSafeInteger(m.c) || m.c < 1 || m.c > CEG.raz) return odp({err: 'zły zapis'}, 400);
-  if (!await podpis(m, `mrokhelm-budowa|${m.i}|${m.t}|${m.c}|${m.n}`)) return odp({err: 'zły podpis'}, 403);
+  if (!await podpis(m, `mrokhelm-budowa|${SEZON}|${m.i}|${m.t}|${m.c}|${m.n}`)) return odp({err: 'zły podpis'}, 403);
   await baza(env); const now = sek(), d = Math.floor(now / 86400), o = await env.DB.prepare('SELECT c, ts, d, dc FROM budowa WHERE id = ?').bind(m.i).first(); if (o && m.t <= o.ts) return odp({err: 'stary wpis', ts: o.ts, moje: o.c, ...await budowa(env)}, 409);
   const dzis = o && o.d === d ? o.dc : 0, c = Math.min(m.c, CEG.dzien - dzis); if (c < 1) return odp({err: 'dosyć na dziś', moje: o.c, ...await budowa(env)}, 429);
   const w = await env.DB.prepare('INSERT INTO budowa (id, n, c, ts, d, dc) VALUES (?1, ?2, ?3, ?4, ?5, ?3) ON CONFLICT (id) DO UPDATE SET n = ?2, c = c + ?3, ts = ?4, d = ?5, dc = ?6 WHERE ts < ?4').bind(m.i, imie(m.n), c, m.t, d, dzis + c).run(); if (!w.meta.changes) return odp({err: 'stary wpis', ts: m.t}, 409);
@@ -50,11 +55,14 @@ export default { async fetch(req, env) {
   const u = new URL(req.url), ip = req.headers.get('cf-connecting-ip') || '?'; if (req.method === 'OPTIONS') return new Response(null, {status: 204, headers: NAG});
   try {
     if (zaDuzo(ip, 60)) return odp({err: 'za szybko'}, 429);
+    if (u.pathname.startsWith('/w/')) { const n = u.pathname.slice(3); if (!POKOJ.test(n) || req.headers.get('upgrade') !== 'websocket') return odp({err: 'zły pokój'}, 400); if (!env.POKOJE) return odp({err: 'wyłączone'}, 503); return await env.POKOJE.get(env.POKOJE.idFromName(n), {locationHint: 'eeur'}).fetch(req); }
+    if (u.pathname === '/s' && req.method === 'POST') { await baza(env); return await pytanie(req, env, odp, podpis); }
+    if (['/r', '/p', '/'].includes(u.pathname)) { await baza(env); const S = await przeglad(env); if (!S.ok && req.method === 'POST') return odp({err: 'czekaj'}, 503); if (S.ok && !poStarcie) { poStarcie = true; pam = bud = null; } } // najpierw nowy start, dopiero potem nowe wyniki
     if (u.pathname === '/r' && req.method === 'POST') return await wpis(req, env);
     if (u.pathname === '/r' && req.method === 'GET') { await baza(env); return odp(await lista(env)); }
     if (u.pathname === '/p' && req.method === 'POST') return await cegly(req, env);
     if (u.pathname === '/p' && req.method === 'GET') { await baza(env); return odp(await budowa(env)); }
-    if (u.pathname === '/' && req.method === 'GET') { await baza(env); const l = await lista(env); return new Response(`Ranking MROKHELM działa. Graczy na liście: ${l.n}`, {headers: {...NAG, 'content-type': 'text/plain; charset=utf-8'}}); }
+    if (u.pathname === '/' && req.method === 'GET') { await baza(env); const l = await lista(env); return new Response(`Ranking MROKHELM działa. Graczy na liście: ${l.n}. ${opis(await przeglad(env))}. Łączenie graczy: ${env.POKOJE ? 'włączone' : 'wyłączone'}`, {headers: {...NAG, 'content-type': 'text/plain; charset=utf-8'}}); }
     return odp({err: 'nie ma takiej strony'}, 404);
   } catch (e) { console.log('błąd', e && e.message); return odp({err: 'błąd serwera'}, 500); }
 } };

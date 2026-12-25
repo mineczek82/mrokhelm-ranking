@@ -3,5 +3,7 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
+  "durable_objects": {"bindings": [{"name": "POKOJE", "class_name": "Pokoj"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["Pokoj"]}],
   "d1_databases": [{"binding": "DB", "database_name": "mrokhelm-ranking", "database_id": "adfd184c-1d09-46a6-b8e9-be1f8258a83e"}]
 }
