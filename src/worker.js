@@ -3,9 +3,13 @@
 //   GET  /r   najlepsi w każdej kategorii, liczba graczy i progi do policzenia własnego miejsca
 //   POST /p   cegły na wspólną budowę Przystani: {i, p, t, c: ile cegieł, n: imię, s: podpis}
 //   GET  /p   ile cegieł przynieśli wszyscy razem i kto najwięcej
+//   POST /k   kod premium, GET /k strona do tworzenia kodów (premium.js)
 //   POST /s   czy to konto zostaje po nowym starcie (sezon.js)
 //   GET  /w/… łączenie graczy (pokoj.js)
+//   POST /z   zapis gry w chmurze, zaszyfrowany kodem gracza (chmura.js)
 // Poza tym niczego nie zapisuje: żadnych adresów IP, e-maili ani haseł. Nikt nie podmieni cudzego wyniku, bo nie ma jego klucza.
+import { chmura } from './chmura.js';
+import { kodUzyj, panel, strona } from './premium.js';
 import { POKOJ } from './pokoj.js';
 import { SEZON, przeglad, pytanie, opis } from './sezon.js';
 export { Pokoj } from './pokoj.js';
@@ -62,7 +66,11 @@ export default { async fetch(req, env) {
     if (u.pathname === '/r' && req.method === 'GET') { await baza(env); return odp(await lista(env)); }
     if (u.pathname === '/p' && req.method === 'POST') return await cegly(req, env);
     if (u.pathname === '/p' && req.method === 'GET') { await baza(env); return odp(await budowa(env)); }
-    if (u.pathname === '/' && req.method === 'GET') { await baza(env); const l = await lista(env); return new Response(`Ranking MROKHELM działa. Graczy na liście: ${l.n}. ${opis(await przeglad(env))}. Łączenie graczy: ${env.POKOJE ? 'włączone' : 'wyłączone'}`, {headers: {...NAG, 'content-type': 'text/plain; charset=utf-8'}}); }
+    if (u.pathname === '/z' && req.method === 'POST') return await chmura(req, env, odp, ip);
+    if (u.pathname === '/k' && req.method === 'POST') return await kodUzyj(req, env, odp, ip, podpis);
+    if (u.pathname === '/k/panel' && req.method === 'POST') return await panel(req, env, odp);
+    if (u.pathname === '/k' && req.method === 'GET') return strona(env);
+    if (u.pathname === '/' && req.method === 'GET') { await baza(env); const l = await lista(env); return new Response(`Ranking MROKHELM działa. Graczy na liście: ${l.n}. ${opis(await przeglad(env))}. Łączenie graczy: ${env.POKOJE ? 'włączone' : 'wyłączone'}. Panel kodów: ${(env.HASLO_PANELU || '').length < 12 ? 'bez hasła' : 'gotowy'}`, {headers: {...NAG, 'content-type': 'text/plain; charset=utf-8'}}); }
     return odp({err: 'nie ma takiej strony'}, 404);
   } catch (e) { console.log('błąd', e && e.message); return odp({err: 'błąd serwera'}, 500); }
 } };
