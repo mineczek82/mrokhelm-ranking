@@ -1,0 +1,25 @@
+// MROKHELM: zaproszenia. Każdy gracz ma własny kod z 6 znaków; nowy gracz wpisuje kod znajomego, a zaproszenie liczy się dopiero, gdy pokona pierwszego bossa.
+//   POST /i   {i, p, t, a: 'stan' | 'kod' | 'boss', k: kod znajomego albo '', s: podpis}   → {ok, kod, n: ilu potwierdzonych, c: ilu w drodze, od: czy sam wpisał kod, ob: czy ma to już potwierdzone, L: [[imię, 1 potwierdzony / 0 w drodze]]}
+// Zapisuje tylko: identyfikator gracza, jego kod, kto kogo zaprosił i kiedy. Żadnych adresów IP, e-maili ani treści. Nagrodami są same wyglądy, więc serwer niczego nie wydaje.
+const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', sek = () => Math.floor(Date.now() / 1000), MINUT = 5, NA_DOBE = 20, ILE = 6; // ile minut od wpisania kodu do pierwszego bossa co najmniej, ile kodów na dobę przyjmie jeden zapraszający
+const BRZ = /KUR|CHUJ|HUJ|JEB|PIZD|CIP|FUCK|SHIT|NIG|CUNT|SEX|ASS/;
+const nowy = () => { for (;;) { const k = [...crypto.getRandomValues(new Uint8Array(ILE))].map(x => ABC[x % 32]).join(''); if (!BRZ.test(k)) return k; } };
+export const czyscZ = s => { const k = String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/[O0]/g, 'Q').replace(/[I1]/g, 'L'); return k.length === ILE ? k : ''; };
+let gotowe = false; const ruch = new Map();
+async function baza(env) { if (gotowe) return; await env.DB.batch([env.DB.prepare('CREATE TABLE IF NOT EXISTS zapr_kody (id TEXT PRIMARY KEY, kod TEXT NOT NULL UNIQUE, ts INTEGER NOT NULL) WITHOUT ROWID'), env.DB.prepare('CREATE TABLE IF NOT EXISTS zapr (kto TEXT PRIMARY KEY, od TEXT NOT NULL, ts INTEGER NOT NULL, ok INTEGER) WITHOUT ROWID'), env.DB.prepare('CREATE INDEX IF NOT EXISTS zapr_od ON zapr (od, ts)')]); gotowe = true; }
+const czesto = (k, ile) => { const m = Math.floor(Date.now() / 60000); if (ruch.m !== m) { ruch.clear(); ruch.m = m; } const n = (ruch.get(k) || 0) + 1; ruch.set(k, n); return n > ile; };
+async function mojKod(env, id) { const jest = async () => env.DB.prepare('SELECT kod FROM zapr_kody WHERE id = ?').bind(id).first(); let o = await jest(); for (let i = 0; !o && i < 5; i++) { try { await env.DB.prepare('INSERT INTO zapr_kody (id, kod, ts) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO NOTHING').bind(id, nowy(), sek()).run(); } catch (e) {} o = await jest(); } return o ? o.kod : ''; } // ten sam kod wylosowany drugi raz: baza go odrzuci, losujemy jeszcze raz
+async function stan(env, id) { const kod = await mojKod(env, id), [a, b, c] = await env.DB.batch([env.DB.prepare('SELECT COUNT(ok) AS n, COUNT(*) AS w FROM zapr WHERE od = ?').bind(id), env.DB.prepare('SELECT ok FROM zapr WHERE kto = ?').bind(id), env.DB.prepare("SELECT COALESCE(g.n, '') AS n, z.ok AS ok FROM zapr z LEFT JOIN gracze g ON g.id = z.kto WHERE z.od = ? ORDER BY z.ts DESC LIMIT 12").bind(id)]), q = a.results[0], m = b.results[0]; return {ok: 1, kod, n: q.n, c: q.w - q.n, od: m ? 1 : 0, ob: m && m.ok ? 1 : 0, L: c.results.map(x => [x.n, x.ok ? 1 : 0])}; }
+export async function zaproszenia(req, env, odp, ip, podpis) {
+  if (czesto('i' + ip, 20)) return odp({err: 'za szybko'}, 429); const s = await req.text(); if (s.length > 1000) return odp({err: 'za długie'}, 413); let m; try { m = JSON.parse(s); } catch (e) { return odp({err: 'zły zapis'}, 400); }
+  if (!m || typeof m.i !== 'string' || typeof m.p !== 'string' || m.p.length > 120 || typeof m.s !== 'string' || m.s.length > 120 || !Number.isSafeInteger(m.t) || typeof m.k !== 'string' || m.k.length > 30 || !['stan', 'kod', 'boss'].includes(m.a)) return odp({err: 'zły zapis'}, 400);
+  if (!await podpis(m, `mrokhelm-zapr|${m.i}|${m.t}|${m.a}|${m.k}`)) return odp({err: 'zły podpis'}, 403); await baza(env); const now = sek();
+  if (m.a === 'kod') {
+    if (czesto('p' + ip, 6)) return odp({err: 'za szybko'}, 429); const k = czyscZ(m.k), w = k && await env.DB.prepare('SELECT id FROM zapr_kody WHERE kod = ?').bind(k).first(); if (!w) return odp({err: 'nie ma kodu'}, 404); if (w.id === m.i) return odp({err: 'własny'}, 409);
+    const [a, b, c, d] = (await env.DB.batch([env.DB.prepare('SELECT od FROM zapr WHERE kto = ?').bind(m.i), env.DB.prepare('SELECT od FROM zapr WHERE kto = ?').bind(w.id), env.DB.prepare('SELECT bos FROM gracze WHERE id = ?').bind(m.i), env.DB.prepare('SELECT COUNT(*) AS n FROM zapr WHERE od = ?1 AND ts > ?2').bind(w.id, now - 86400)])).map(q => q.results[0]);
+    if (a) return a.od === w.id ? odp(await stan(env, m.i)) : odp({err: 'już'}, 409); if (b && b.od === m.i) return odp({err: 'wzajemnie'}, 409); if (c && c.bos > 0) return odp({err: 'stary gracz'}, 409); if (d.n >= NA_DOBE) return odp({err: 'limit'}, 409);
+    await env.DB.prepare('INSERT INTO zapr (kto, od, ts) VALUES (?1, ?2, ?3) ON CONFLICT (kto) DO NOTHING').bind(m.i, w.id, now).run();
+  }
+  if (m.a === 'boss') { const o = await env.DB.prepare('SELECT ts, ok FROM zapr WHERE kto = ?').bind(m.i).first(); if (!o) return odp({err: 'bez kodu'}, 404); const za = o.ts + MINUT * 60 - now; if (!o.ok && za > 0) return odp({err: 'za wcześnie', za}, 425); if (!o.ok) await env.DB.prepare('UPDATE zapr SET ok = ?2 WHERE kto = ?1 AND ok IS NULL').bind(m.i, now).run(); }
+  return odp(await stan(env, m.i));
+}

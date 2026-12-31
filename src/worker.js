@@ -8,10 +8,12 @@
 //   GET  /w/… łączenie graczy (pokoj.js)
 //   POST /t, GET /t  tablica wspierających (tablica.js)
 //   POST /z   zapis gry w chmurze, zaszyfrowany kodem gracza (chmura.js)
+//   POST /i   zaproszenia: własny kod gracza, wpisanie kodu znajomego, potwierdzenie po pierwszym bossie (zaprosz.js)
 // Poza tym niczego nie zapisuje: żadnych adresów IP, e-maili ani haseł. Nikt nie podmieni cudzego wyniku, bo nie ma jego klucza.
 import { chmura } from './chmura.js';
 import { kodUzyj, panel, strona, bazaK } from './premium.js';
 import { tablica, wpisT } from './tablica.js';
+import { zaproszenia } from './zaprosz.js';
 import { POKOJ } from './pokoj.js';
 import { SEZON, przeglad, pytanie, opis } from './sezon.js';
 export { Pokoj } from './pokoj.js';
@@ -69,6 +71,7 @@ export default { async fetch(req, env) {
     if (u.pathname === '/p' && req.method === 'POST') return await cegly(req, env);
     if (u.pathname === '/p' && req.method === 'GET') { await baza(env); return odp(await budowa(env)); }
     if (u.pathname === '/z' && req.method === 'POST') return await chmura(req, env, odp, ip);
+    if (u.pathname === '/i' && req.method === 'POST') { await baza(env); return await zaproszenia(req, env, odp, ip, podpis); }
     if (u.pathname === '/t' && req.method === 'POST') return await wpisT(req, env, odp, podpis, imie, bazaK);
     if (u.pathname === '/t' && req.method === 'GET') return odp(await tablica(env));
     if (u.pathname === '/k' && req.method === 'POST') return await kodUzyj(req, env, odp, ip, podpis);
