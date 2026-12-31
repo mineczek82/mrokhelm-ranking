@@ -7,6 +7,7 @@
 //   POST /s   czy to konto zostaje po nowym starcie (sezon.js)
 //   GET  /w/… łączenie graczy (pokoj.js)
 //   POST /t, GET /t  tablica wspierających (tablica.js)
+//   POST /n, GET /n  ranking Najazdu na zamek: kto wytrzymał najwięcej fal (najazd.js)
 //   POST /z   zapis gry w chmurze, zaszyfrowany kodem gracza (chmura.js)
 //   POST /i   zaproszenia: własny kod gracza, wpisanie kodu znajomego, potwierdzenie po pierwszym bossie (zaprosz.js)
 // Poza tym niczego nie zapisuje: żadnych adresów IP, e-maili ani haseł. Nikt nie podmieni cudzego wyniku, bo nie ma jego klucza.
@@ -14,6 +15,7 @@ import { chmura } from './chmura.js';
 import { kodUzyj, panel, strona, bazaK } from './premium.js';
 import { tablica, wpisT } from './tablica.js';
 import { zaproszenia } from './zaprosz.js';
+import { najazdy, wpisN } from './najazd.js';
 import { POKOJ } from './pokoj.js';
 import { SEZON, przeglad, pytanie, opis } from './sezon.js';
 export { Pokoj } from './pokoj.js';
@@ -70,6 +72,8 @@ export default { async fetch(req, env) {
     if (u.pathname === '/r' && req.method === 'GET') { await baza(env); return odp(await lista(env)); }
     if (u.pathname === '/p' && req.method === 'POST') return await cegly(req, env);
     if (u.pathname === '/p' && req.method === 'GET') { await baza(env); return odp(await budowa(env)); }
+    if (u.pathname === '/n' && req.method === 'POST') return await wpisN(req, env, odp, podpis, imie);
+    if (u.pathname === '/n' && req.method === 'GET') return odp(await najazdy(env));
     if (u.pathname === '/z' && req.method === 'POST') return await chmura(req, env, odp, ip);
     if (u.pathname === '/i' && req.method === 'POST') { await baza(env); return await zaproszenia(req, env, odp, ip, podpis); }
     if (u.pathname === '/t' && req.method === 'POST') return await wpisT(req, env, odp, podpis, imie, bazaK);
